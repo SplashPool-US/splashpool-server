@@ -237,12 +237,40 @@ export class Sv2Channel extends MinerSession {
     // moment must not both see a new prevhash (two future jobs, two SetNewPrevHash;
     // SRI's translator drops the first future job on the first SetNewPrevHash and
     // fails on the second).
-    private jobSendQueue: Promise<void> = Promise.resolve();
+    // At most one send runs and one waits: a newer template replaces the waiting
+    // one (never with a lower height), so a client that stops reading cannot
+    // build up a queue of templates while its connection's write timeout runs.
+    private jobSendRunning = false;
+    private waitingJob: { template: IJobTemplate, waiters: { resolve: () => void, reject: (e: unknown) => void }[] } = null;
 
     protected sendNewMiningJob(jobTemplate: IJobTemplate): Promise<void> {
-        const run = this.jobSendQueue.then(() => this.sendNewMiningJobNow(jobTemplate));
-        this.jobSendQueue = run.catch(() => undefined);
-        return run;
+        return new Promise<void>((resolve, reject) => {
+            if (this.waitingJob == null) {
+                this.waitingJob = { template: jobTemplate, waiters: [{ resolve, reject }] };
+            } else {
+                if (jobTemplate.blockData.height >= this.waitingJob.template.blockData.height) this.waitingJob.template = jobTemplate;
+                this.waitingJob.waiters.push({ resolve, reject });
+            }
+            if (!this.jobSendRunning) void this.drainJobSends();
+        });
+    }
+
+    private async drainJobSends() {
+        this.jobSendRunning = true;
+        try {
+            while (this.waitingJob != null) {
+                const { template, waiters } = this.waitingJob;
+                this.waitingJob = null;
+                try {
+                    if (!this.connectionClosed) await this.sendNewMiningJobNow(template);
+                    waiters.forEach(w => w.resolve());
+                } catch (e) {
+                    waiters.forEach(w => w.reject(e));
+                }
+            }
+        } finally {
+            this.jobSendRunning = false;
+        }
     }
 
     private async sendNewMiningJobNow(jobTemplate: IJobTemplate) {

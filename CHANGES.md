@@ -162,6 +162,18 @@ All dates are UTC.
   arrived. SV2 jobs are sent one at a time per channel, so a new block gives
   exactly one SetNewPrevHash.
 
+**2026-11-29**
+- Clients that stop reading are closed, so they cannot hold pool memory: after
+  a write has waited `SV2_WRITE_TIMEOUT_SECONDS` (30) for the client to read
+  (`reason=write-timeout`), or when unsent data would pass
+  `SV2_MAX_SEND_BUFFER_BYTES` (262144) (`reason=send-buffer-full`). Neither
+  counts as junk for the IP guard.
+- Per channel, one job send runs and at most one waits; a newer template
+  replaces the waiting one. A client that stops reading no longer builds up a
+  queue of templates.
+- `scripts/sv2-test-miner.js` has `--mode watch` (stay connected and report)
+  and `--mode stop-reading` for soak and slow-reader tests.
+
 ## Tools and docs
 
 - **2026-11-19**: `scripts/check-coinbase.py` connects as a miner, decodes the

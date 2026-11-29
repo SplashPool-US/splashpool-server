@@ -34,6 +34,14 @@ Not offered: Job Declaration, Template Distribution, group channels.
    A missing or unreadable key, or a key file others can read, disables SV2
    (logged) and never stops V1.
 
+   Clients that stop reading are closed, so they cannot hold pool memory:
+   `SV2_WRITE_TIMEOUT_SECONDS` (default 30, 5-600) is how long a write may wait
+   for the client to read, and `SV2_MAX_SEND_BUFFER_BYTES` (default 262144,
+   16 KiB-16 MiB) caps unsent data per connection. The log line is
+   `reason=write-timeout` or `reason=send-buffer-full`. The kernel's own send
+   buffer (up to `net.ipv4.tcp_wmem` max, often 4 MB) fills first, so a stuck
+   client is noticed only after that.
+
 3. Open the port. Restart. The log shows `Stratum V2: authority public key ...`
    and `Stratum V2 server is listening on port ...`.
 

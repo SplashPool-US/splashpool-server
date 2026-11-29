@@ -27,6 +27,12 @@ export const DEFAULT_MAX_CHANNELS_PER_CONNECTION = 256;
 // A proxy (SRI translator) opens channels only when its miners connect, so it
 // may sit set up with none for a while; 30 min unless SV2_IDLE_AFTER_SETUP_SECONDS.
 export const DEFAULT_IDLE_AFTER_SETUP_SECONDS = 30 * 60;
+// A client that stops reading: our writes stall once the kernel's send buffer is
+// full. Close it when a write has waited this long (SV2_WRITE_TIMEOUT_SECONDS) ...
+export const DEFAULT_WRITE_TIMEOUT_SECONDS = 30;
+// ... or when Node's own send buffer would pass this size (SV2_MAX_SEND_BUFFER_BYTES).
+// A healthy client keeps it near 0; the largest frame is an extended job (~5 KB).
+export const DEFAULT_MAX_SEND_BUFFER_BYTES = 256 * 1024;
 // Extensions this pool supports (sv2-spec extensions/): worker-specific hashrate tracking.
 export const SUPPORTED_EXTENSIONS: readonly number[] = [EXT.WorkerHashrateTracking];
 // Unknown or unusable messages in a row, with no accepted share between them.
@@ -66,6 +72,10 @@ export interface ISv2ConnectionOptions {
     authTimeoutSeconds: number;
     /** After the Noise handshake and SetupConnection: how long with no channel, and with no traffic, before closing. */
     idleAfterSetupSeconds?: number;
+    /** Close when a write has waited this long for the client to read (default 30). */
+    writeTimeoutSeconds?: number;
+    /** Close when unsent data would pass this many bytes (default 256 KiB). */
+    maxSendBufferBytes?: number;
 }
 
 /** User agent as the pool shows it: vendor/hardware, marked as SV2. Printable ASCII only. */
@@ -97,6 +107,9 @@ export class Sv2Connection {
     // Extension negotiation (0x0001): answered once, before any channel.
     private extensionsNegotiated = false;
     private workerTracking = false;
+    // Writes whose callback has not fired yet (the data is still in Node's buffer).
+    private readonly pendingWrites = new Set<{ startedAt: number, finish: (ok: boolean) => void }>();
+    private writeTimer: NodeJS.Timeout = null;
 
     constructor(
         private readonly socket: Socket,
@@ -141,7 +154,7 @@ export class Sv2Connection {
         if (result.reply != null) {
             clearTimeout(this.handshakeTimer);
             this.state = 'setup';
-            this.socket.write(result.reply);
+            void this.writeWire(result.reply);
             console.log(`SV2 handshake ok: ip=${this.ip}`);
         }
         // Frames are handled strictly in order, one at a time.
@@ -175,7 +188,70 @@ export class Sv2Connection {
             console.error('SV2: could not encrypt a frame', e);
             return Promise.resolve(false);
         }
-        return new Promise(resolve => this.socket.write(wire, err => resolve(err == null)));
+        return this.writeWire(wire);
+    }
+
+    /**
+     * Writes bytes, never letting a client that stops reading hold memory: over
+     * the send-buffer cap, or with a write unsent past the write timeout, the
+     * connection is closed. Resolves false if not written (or closed meanwhile).
+     */
+    private writeWire(wire: Buffer): Promise<boolean> {
+        if (this.closed || this.socket.destroyed || this.socket.writableEnded) return Promise.resolve(false);
+        const cap = this.options.maxSendBufferBytes ?? DEFAULT_MAX_SEND_BUFFER_BYTES;
+        const buffered = this.socket.writableLength ?? 0;
+        if (buffered + wire.length > cap) {
+            console.log(`SV2: closing ip=${this.ip}: send buffer full (${buffered} bytes unsent, cap ${cap})`);
+            this.close('send-buffer-full');
+            return Promise.resolve(false);
+        }
+        return new Promise(resolve => {
+            const entry = {
+                startedAt: Date.now(),
+                finish: (ok: boolean) => {
+                    if (!this.pendingWrites.delete(entry)) return;
+                    resolve(ok);
+                },
+            };
+            this.pendingWrites.add(entry);
+            this.armWriteTimer();
+            try {
+                this.socket.write(wire, err => entry.finish(err == null));
+            } catch {
+                entry.finish(false);
+            }
+        });
+    }
+
+    private get writeTimeoutMs(): number {
+        return (this.options.writeTimeoutSeconds ?? DEFAULT_WRITE_TIMEOUT_SECONDS) * 1000;
+    }
+
+    /** One timer, aimed at the oldest unsent write. */
+    private armWriteTimer() {
+        if (this.writeTimer != null || this.pendingWrites.size === 0 || this.closed) return;
+        let oldest = Infinity;
+        for (const w of this.pendingWrites) oldest = Math.min(oldest, w.startedAt);
+        this.writeTimer = setTimeout(() => {
+            this.writeTimer = null;
+            if (this.closed || this.pendingWrites.size === 0) return;
+            let first = Infinity;
+            for (const w of this.pendingWrites) first = Math.min(first, w.startedAt);
+            if (Date.now() - first >= this.writeTimeoutMs) {
+                console.log(`SV2: closing ip=${this.ip}: a write waited ${Math.round((Date.now() - first) / 1000)} s (${this.socket.writableLength ?? 0} bytes unsent)`);
+                this.close('write-timeout');
+            } else {
+                this.armWriteTimer();
+            }
+        }, Math.max(0, oldest + this.writeTimeoutMs - Date.now()));
+        this.writeTimer.unref?.();
+    }
+
+    /** Resolves every unsent write as not written. */
+    private failPendingWrites() {
+        if (this.writeTimer != null) clearTimeout(this.writeTimer);
+        this.writeTimer = null;
+        for (const w of [...this.pendingWrites]) w.finish(false);
     }
 
     private async handleFrame(f: IDecryptedFrame) {
@@ -384,11 +460,13 @@ export class Sv2Connection {
     private close(reason: string) {
         if (this.closeReason == null) this.closeReason = reason;
         if (!this.socket.destroyed) this.socket.destroy();
+        this.failPendingWrites();
     }
 
     /** Called once the socket has closed: log and clean up every channel. */
     public async onClosed(hadError: boolean, stopping: boolean) {
         this.closed = true;
+        this.failPendingWrites();
         clearTimeout(this.handshakeTimer);
         if (this.authTimer) clearTimeout(this.authTimer);
         const reason = stopping ? 'pool-stopping' : this.closeReason;

@@ -15,7 +15,7 @@ import { PayoutService } from '../splash/payout.service';
 import { IAuthorityKey, loadAuthorityFile } from './authority';
 import { ellswiftKeygen, IEllSwiftKeypair } from './ellswift';
 import { signCertificate } from './noise';
-import { DEFAULT_IDLE_AFTER_SETUP_SECONDS, DEFAULT_MAX_CHANNELS_PER_CONNECTION, IChannelBudget, Sv2Connection } from './sv2-connection';
+import { DEFAULT_IDLE_AFTER_SETUP_SECONDS, DEFAULT_MAX_CHANNELS_PER_CONNECTION, DEFAULT_MAX_SEND_BUFFER_BYTES, DEFAULT_WRITE_TIMEOUT_SECONDS, IChannelBudget, Sv2Connection } from './sv2-connection';
 
 const DEFAULT_CERT_VALIDITY_SECONDS = 24 * 60 * 60;
 // Channels one IP may hold over all its connections (a proxy for a farm is one IP).
@@ -128,12 +128,17 @@ export class StratumV2Service implements OnModuleInit {
         const perConnection = this.limit('SV2_MAX_CHANNELS_PER_CONNECTION', DEFAULT_MAX_CHANNELS_PER_CONNECTION);
         const perIp = this.limit('SV2_MAX_CHANNELS_PER_IP', DEFAULT_MAX_CHANNELS_PER_IP);
         const idleAfterSetup = this.limit('SV2_IDLE_AFTER_SETUP_SECONDS', DEFAULT_IDLE_AFTER_SETUP_SECONDS, 30, 24 * 60 * 60);
+        const writeTimeout = this.limit('SV2_WRITE_TIMEOUT_SECONDS', DEFAULT_WRITE_TIMEOUT_SECONDS, 5, 600);
+        const maxSendBuffer = this.limit('SV2_MAX_SEND_BUFFER_BYTES', DEFAULT_MAX_SEND_BUFFER_BYTES, 16 * 1024, 16 * 1024 * 1024);
         console.log(`Stratum V2 channels: at most ${perConnection} per connection, ${perIp} per IP; set-up connections may idle ${idleAfterSetup} s`);
+        console.log(`Stratum V2 slow readers: close after a write waits ${writeTimeout} s or ${maxSendBuffer} bytes are unsent`);
         const options = {
             staticKey: this.staticKey,
             maxChannelsPerConnection: perConnection,
             channelBudget: new ChannelBudget(perIp),
             idleAfterSetupSeconds: idleAfterSetup,
+            writeTimeoutSeconds: writeTimeout,
+            maxSendBufferBytes: maxSendBuffer,
             certificate: () => this.certificate(),
             logShares: this.flag('SV2_LOG_SHARES', this.configService.get('NETWORK') !== 'mainnet'),
             connLog: this.flag('SPLASH_CONN_LOG', false),

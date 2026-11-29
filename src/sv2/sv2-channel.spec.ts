@@ -453,6 +453,78 @@ describe('Sv2Channel: vardiff mid-job', () => {
         expect(next.minNtime).not.toBeNull();
     });
 
+    describe('job sends: one runs, one waits (a stuck client builds no queue)', () => {
+        // The first send hangs (as for a client that stopped reading), and
+        // everything that arrives meanwhile collapses into one waiting send.
+        function blockFirstSend() {
+            let release: () => void;
+            const gate = new Promise<void>(r => { release = r; });
+            const spy = jest.spyOn(Sv2Channel.prototype as any, 'sendNewMiningJobNow');
+            spy.mockImplementationOnce(() => gate);
+            spy.mockImplementation(async () => undefined);
+            return { spy, release: () => release() };
+        }
+        const tpl = (height: number, tag: string) => ({ tag, blockData: { height, clearJobs: false } }) as any;
+
+        it('ten templates during one stuck send: only the first and the newest are sent, and every caller resolves', async () => {
+            await openChannel('extended', 1024);
+            const { spy, release } = blockFirstSend();
+            const calls = Array.from({ length: 10 }, (_, i) => (channel as any).sendNewMiningJob(tpl(100 + i, `t${i}`)));
+            await new Promise(r => setImmediate(r));
+            expect(spy).toHaveBeenCalledTimes(1);
+            expect((channel as any).waitingJob.template.tag).toBe('t9');
+            expect((channel as any).waitingJob.waiters).toHaveLength(9);
+            release();
+            await Promise.all(calls);
+            expect(spy.mock.calls.map(c => (c[0] as any).tag)).toEqual(['t0', 't9']);
+            spy.mockRestore();
+        });
+
+        it('a waiting job is never replaced by one for a LOWER height', async () => {
+            await openChannel('extended', 1024);
+            const { spy, release } = blockFirstSend();
+            const a = (channel as any).sendNewMiningJob(tpl(100, 'running'));
+            const b = (channel as any).sendNewMiningJob(tpl(101, 'new-block'));
+            const c = (channel as any).sendNewMiningJob(tpl(100, 'late-refresh-of-old-block'));
+            const d = (channel as any).sendNewMiningJob(tpl(101, 'refresh-of-new-block'));
+            release();
+            await Promise.all([a, b, c, d]);
+            expect(spy.mock.calls.map(x => (x[0] as any).tag)).toEqual(['running', 'refresh-of-new-block']);
+            spy.mockRestore();
+        });
+
+        it('an error reaches every caller of that send, and later sends still run', async () => {
+            await openChannel('extended', 1024);
+            const spy = jest.spyOn(Sv2Channel.prototype as any, 'sendNewMiningJobNow');
+            let release: () => void;
+            spy.mockImplementationOnce(() => new Promise<void>(r => { release = r; }));
+            spy.mockImplementationOnce(async () => { throw new Error('boom'); });
+            spy.mockImplementation(async () => undefined);
+            const first = (channel as any).sendNewMiningJob(tpl(100, 'a'));
+            const w1 = (channel as any).sendNewMiningJob(tpl(100, 'b'));
+            const w2 = (channel as any).sendNewMiningJob(tpl(100, 'c'));
+            release();
+            await expect(first).resolves.toBeUndefined();
+            await expect(w1).rejects.toThrow('boom');
+            await expect(w2).rejects.toThrow('boom');
+            await expect((channel as any).sendNewMiningJob(tpl(100, 'd'))).resolves.toBeUndefined();
+            expect(spy).toHaveBeenCalledTimes(3);
+            spy.mockRestore();
+        });
+
+        it('once the channel is closed, the waiting job is dropped (callers still resolve)', async () => {
+            await openChannel('extended', 1024);
+            const { spy, release } = blockFirstSend();
+            const a = (channel as any).sendNewMiningJob(tpl(100, 'a'));
+            const b = (channel as any).sendNewMiningJob(tpl(101, 'b'));
+            (channel as any).connectionClosed = true;
+            release();
+            await Promise.all([a, b]);
+            expect(spy.mock.calls.map(x => (x[0] as any).tag)).toEqual(['a']);
+            spy.mockRestore();
+        });
+    });
+
     describe('extension 0x0002: a proxy names each channel after its miner', () => {
         // SRI's translator (non-aggregated) opens one channel per miner as
         // "<address>.minerN" and, once 0x0002 is negotiated, sends the miner's
