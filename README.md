@@ -114,6 +114,20 @@ Every setting is documented in [`.env.example`](.env.example). A few to know:
 Docker and regtest/testnet setups from upstream still work: see
 [docs/PUBLIC-POOL-README.md](docs/PUBLIC-POOL-README.md) and `full-setup/`.
 
+### Miners on the same home network as the pool
+
+Some ISP gateways (seen with an AT&T BGW-series gateway) translate traffic
+between their own Wi-Fi and LAN ports. If the pool runs on that LAN, every
+Wi-Fi miner then reaches it from the gateway's address, sharing one source
+port per pool port, so **only one of those miners can be connected to a given
+pool port at a time**. The others fail to connect, or drop to their fallback
+pool. The per-IP guard also sees them all as one address.
+
+To fix it, put the Wi-Fi miners on an access point plugged into the same switch
+as the pool, so each one connects from its own address. Wiring the miners to
+that switch also works. In the pool log, connections from the gateway's
+address are the ones to look for.
+
 ### Checking a live pool
 
 ```bash
