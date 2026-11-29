@@ -51,6 +51,21 @@ const V1_REJECT_CODES: Record<ShareRejectReason, eStratumErrorCode> = {
 };
 
 /**
+ * What the first bytes on the V1 port say about a miner set up for another protocol:
+ * 'sv2' = an SV2 miner's opening 64-byte ElligatorSwift key (binary, no newline),
+ * 'tls' = a TLS ClientHello (stratum+ssl). null = judge it as Stratum V1.
+ */
+export function wrongProtocolForV1(data: Buffer): 'sv2' | 'tls' | null {
+    if (data.length >= 3 && data[0] === 0x16 && data[1] === 0x03 && data[2] <= 0x04) {
+        return 'tls';
+    }
+    if (data.length === 64 && data.some(b => (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) || b > 0x7e)) {
+        return 'sv2';
+    }
+    return null;
+}
+
+/**
  * Stratum V1 (JSON lines). Parses and answers V1 messages; the pool logic
  * (jobs, shares, blocks, vardiff, statistics) is in MinerSession.
  */
@@ -66,6 +81,7 @@ export class StratumV1Client extends MinerSession {
     private usedSuggestedDifficulty = false;
 
     private buffer: string = '';
+    private sawData = false;
     private pendingInputBytes = 0;
     private submitsAfterClose = 0;
     private authTimer: NodeJS.Timeout = null;
@@ -104,6 +120,16 @@ export class StratumV1Client extends MinerSession {
         this.socket.on('data', (data: Buffer) => {
             if (this.connectionClosed) {
                 return;
+            }
+            if (!this.sawData) {
+                this.sawData = true;
+                // A miner set up for another protocol: say so, and let the IP guard go easy on it.
+                const other = wrongProtocolForV1(data);
+                if (other != null) {
+                    this.invalidTotal++;
+                    this.closeAsJunk(`wrong-protocol-${other}`);
+                    return;
+                }
             }
             this.buffer += data.toString();
             let lines = this.buffer.split('\n');

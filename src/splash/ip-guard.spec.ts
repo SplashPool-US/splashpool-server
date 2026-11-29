@@ -281,6 +281,123 @@ describe('IpGuard', () => {
         });
     });
 
+    describe('always exempt (cannot be turned off)', () => {
+        it.each(['127.0.0.1', '10.0.0.5', '192.168.255.254', '::ffff:192.168.255.254', '192.168.0.1', '10.255.255.255', '::1'])(
+            'never limits %s, even with SPLASH_IP_EXEMPT_LAN=false, enforced, 1000 junk and a cap of 1', (ip) => {
+                const g = guard({ exemptLan: false, maxConnections: 1, connectsPerMinute: 1 });
+                junk(g, 1000, ip);
+                connect(g, ip);
+                expect(connect(g, ip).reporter).not.toBeNull();
+                expect(logged()).not.toContain('banned');
+            });
+
+        it('SPLASH_IP_EXEMPT_LAN=false still un-exempts 172.16.0.0/12 (Docker bridges) only', () => {
+            const g = guard({ exemptLan: false });
+            junk(g, 5, '172.17.0.2');
+            expect(connect(g, '172.17.0.2').reporter).toBeNull();
+        });
+
+        it('says so in its description', () => {
+            expect(guard({ exemptLan: false }).describe()).toContain('never limited: 127.0.0.0/8, 10.0.0.0/8, 192.168.0.0/16');
+        });
+    });
+
+    describe('wrong protocol (a real miner pointed at the wrong port)', () => {
+        const SECOND = 1000;
+        const wrong = (g: IpGuard, ip = IP) => {
+            const c = connect(g, ip);
+            if (c.reporter == null) {
+                return false;
+            }
+            c.reporter.junk('protocol');
+            g.close(ip, c.socket);
+            return true;
+        };
+        /** A miner retrying every `every` ms for `ms`: returns the longest refused stretch, in ms. */
+        const retryStorm = (g: IpGuard, every: number, ms: number, send = wrong) => {
+            let longest = 0;
+            let refusedSince: number | null = null;
+            for (const end = now + ms; now < end; now += every) {
+                if (send(g)) {
+                    if (refusedSince != null) {
+                        longest = Math.max(longest, now - refusedSince);
+                        refusedSince = null;
+                    }
+                } else if (refusedSince == null) {
+                    refusedSince = now;
+                }
+            }
+            return longest;
+        };
+
+        it('an SV2 miner retrying on the V1 port all day is never refused for more than about a minute', () => {
+            const g = guard({ banGraceSeconds: 120 });
+            const longest = retryStorm(g, 10 * SECOND, 6 * 60 * MINUTE);
+            expect(longest).toBeLessThanOrEqual(MINUTE + 10 * SECOND);
+            expect(logged()).toMatch(/banned 203\.0\.113\.7 for 1 min \(wrong protocol/);
+            expect(logged()).not.toMatch(/for (10|60) min/);
+        });
+
+        it('once fixed, it gets in within a minute and mines', () => {
+            const g = guard();
+            retryStorm(g, 10 * SECOND, 30 * MINUTE);
+            let waited = 0;
+            let c = connect(g);
+            while (c.reporter == null) {
+                now += SECOND;
+                waited += SECOND;
+                c = connect(g);
+            }
+            expect(waited).toBeLessThanOrEqual(MINUTE);
+            c.reporter.accepted();
+            expect(connect(g).reporter).not.toBeNull();
+        });
+
+        it('plain junk at the same pace still escalates to 60 minutes', () => {
+            const g = guard();
+            retryStorm(g, 10 * SECOND, 3 * 60 * MINUTE, (gg) => {
+                const c = connect(gg);
+                if (c.reporter == null) return false;
+                c.reporter.junk();
+                gg.close(IP, c.socket);
+                return true;
+            });
+            expect(logged()).toMatch(/for 60 min/);
+        });
+
+        it('a flood of wrong-protocol connections is not a miner: normal escalation', () => {
+            const g = guard();
+            retryStorm(g, SECOND / 4, 3 * 60 * MINUTE);
+            expect(logged()).toMatch(/for 60 min/);
+        });
+
+        it('mixed with other junk: normal rules', () => {
+            const g = guard();
+            retryStorm(g, 10 * SECOND, 3 * 60 * MINUTE, (gg) => {
+                const c = connect(gg);
+                if (c.reporter == null) return false;
+                c.reporter.junk(Math.floor(now / (10 * SECOND)) % 2 ? 'protocol' : undefined);
+                gg.close(IP, c.socket);
+                return true;
+            });
+            expect(logged()).toMatch(/for 60 min/);
+        });
+
+        it('logs a hint for the operator, at most every 10 minutes per IP', () => {
+            const g = guard();
+            retryStorm(g, 10 * SECOND, 25 * MINUTE);
+            const hints = warn.mock.calls.map(a => a[0]).filter((l: string) => l.includes('looks like a miner on the wrong port'));
+            expect(hints.length).toBe(3);
+            expect(hints[0]).toContain(IP);
+        });
+
+        it('log-only mode logs the lenient would-be ban', () => {
+            const g = guard({ mode: 'log' });
+            retryStorm(g, 10 * SECOND, 10 * MINUTE);
+            expect(logged()).toMatch(/\[log-only\] would ban 203\.0\.113\.7 for 1 min \(wrong protocol/);
+        });
+    });
+
     it('forgets idle IPs', () => {
         const g = guard();
         for (let i = 0; i < 5000; i++) {

@@ -105,6 +105,22 @@ All dates are UTC.
   already capped at the network difficulty, so this only stops huge values
   like `1e308` being sent to firmware.
 
+**2026-11-29**
+- Per-IP guard: this host and the LAN (127/8, 10/8, 192.168/16, ::1) are **always**
+  exempt. `SPLASH_IP_EXEMPT_LAN=false` now only un-exempts 172.16/12 (Docker
+  bridges). A home gateway can make several LAN miners share its address, and
+  that address must never be banned.
+- A miner pointed at the wrong port is recognised from its first bytes and closed
+  with its own reason: an SV2 key or a TLS ClientHello on the V1 port
+  (`wrong-protocol-sv2`, `wrong-protocol-tls`), a JSON line on the SV2 port
+  (`wrong-protocol-v1`). If all of an IP's recent junk is that, at no more than one
+  connection a second, it only ever gets the first ban step and never escalates,
+  so it's back within a minute of being fixed. Floods, and wrong-protocol junk
+  mixed with other junk, keep the normal rules. The guard logs a hint for the
+  operator at most every 10 minutes per IP.
+- The SV2-port check needs the whole first chunk to be printable text, so a real
+  SV2 key that happens to start with `{` (1 in 256) is not mistaken for V1.
+
 ## API
 
 **2026-11-20**

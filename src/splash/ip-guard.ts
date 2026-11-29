@@ -15,13 +15,28 @@ import { BlockList, isIPv4 } from 'net';
 // they would have done. The cap on open connections always applies.
 //
 // This host and the LAN are never limited. The LAN is also where a router's NAT
-// loopback makes LAN miners appear from. SPLASH_IP_ALLOWLIST adds to that.
+// loopback makes LAN miners appear from (a home gateway can make several miners
+// share one address: the gateway's own). 127/8, 10/8 and 192.168/16 are exempt
+// always; SPLASH_IP_EXEMPT_LAN=false only un-exempts 172.16/12 (Docker bridges).
+// SPLASH_IP_ALLOWLIST adds to that.
+//
+// A real miner pointed at the wrong port (an SV2 or TLS miner on the V1 port, a
+// V1 miner on the SV2 port) retries all day. Its connections are reported as
+// 'protocol' junk; if every recent junk connection from an IP is that, at a
+// miner's pace (no faster than one a second on average), it is only ever banned
+// for the first step (1 min) and never escalates, so it's back within a minute
+// of being fixed. A flood, or protocol junk mixed with other junk, gets the
+// normal rules.
 
 const MINUTE = 60_000;
 const REPEAT_WINDOW = 24 * 60 * MINUTE;
 const LOG_INTERVAL = 10_000;
 const MIXED_LOG_INTERVAL = 10 * MINUTE;
-const LAN = ['127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'];
+const ALWAYS_EXEMPT = ['127.0.0.0/8', '10.0.0.0/8', '192.168.0.0/16'];
+const LAN = ['172.16.0.0/12'];
+const HINT_INTERVAL = 10 * MINUTE;
+/** Protocol junk faster than this on average (ms between connections) is a flood, not a miner. */
+const MINER_PACE_MS = 1000;
 
 export interface IIpGuardOptions {
     mode: 'log' | 'enforce';
@@ -51,8 +66,8 @@ export const DEFAULT_OPTIONS: IIpGuardOptions = {
 export interface IConnectionReporter {
     /** It had a share accepted. */
     accepted(): void;
-    /** It was closed for being mostly junk. */
-    junk(): void;
+    /** It was closed for being mostly junk; 'protocol' = a miner speaking the wrong protocol for this port. */
+    junk(kind?: 'protocol'): void;
 }
 
 interface IClosable {
@@ -66,12 +81,13 @@ interface IState {
     connectWindowStart: number;
     connects: number;
     lastAcceptedAt: number;
-    junkClosedAt: number[];
+    junkClosed: { at: number, protocol: boolean }[];
     bans: number;
     lastBanAt: number;
     bannedUntil: number; // In log mode: would have been banned until.
     loggedBlockedShare: boolean;
     nextMixedLogAt: number;
+    nextHintAt: number;
 }
 
 /** Options from SPLASH_IP_*. 0 turns a limit off. */
@@ -108,10 +124,12 @@ export class IpGuard {
     constructor(
         private readonly options: IIpGuardOptions,
         private readonly now: () => number = Date.now,
+        /** Only tests pass false, to put loopback under the guard. Production always exempts. */
+        private readonly alwaysExempt: boolean = true,
     ) {
         this.enforce = options.mode === 'enforce';
         const allowed = options.allowlist.split(',').map(e => e.trim()).filter(e => e !== '');
-        for (const entry of [...(options.exemptLan ? LAN : []), ...allowed]) {
+        for (const entry of [...(alwaysExempt ? ALWAYS_EXEMPT : []), ...(options.exemptLan ? LAN : []), ...allowed]) {
             const [network, bits, extra] = entry.split('/');
             const prefix = bits == null ? 32 : /^\d{1,2}$/.test(bits) ? Number(bits) : NaN;
             // /0 would exempt everyone.
@@ -127,6 +145,7 @@ export class IpGuard {
         const o = this.options;
         return `Splash IP guard: bans ${this.enforce ? 'ENFORCED' : 'log-only'}, ${o.maxConnections} connections per IP (always enforced), `
             + `ban at ${o.banConnections} junk connections and no valid share in ${o.banWindowMinutes} min for ${o.banMinutes.join('/')} min (not in an IP's first ${o.banGraceSeconds} s), `
+            + `wrong-protocol miners at most ${o.banMinutes[0]} min, never limited: ${ALWAYS_EXEMPT.join(', ')}, ::1${o.exemptLan ? `, ${LAN.join(', ')}` : ''}, `
             + `allowlist [${o.allowlist}]`;
     }
 
@@ -136,7 +155,7 @@ export class IpGuard {
             return null; // Already gone.
         }
         const ip = remoteAddress.replace(/^::ffff:/i, '');
-        if (isIPv4(ip) && this.exempt.check(ip, 'ipv4')) {
+        if ((ip === '::1' && this.alwaysExempt) || (isIPv4(ip) && this.exempt.check(ip, 'ipv4'))) {
             return { accepted: () => undefined, junk: () => undefined };
         }
 
@@ -174,11 +193,11 @@ export class IpGuard {
         let reportedJunk = false;
         return {
             accepted: () => this.accept(ip, state),
-            junk: () => {
+            junk: (kind?: 'protocol') => {
                 // Messages in flight can report one connection twice.
                 if (!reportedJunk) {
                     reportedJunk = true;
-                    this.junkClosed(ip, state);
+                    this.junkClosed(ip, state, kind === 'protocol');
                 }
             },
         };
@@ -203,8 +222,8 @@ export class IpGuard {
         if (state == null) {
             state = {
                 sockets: new Set(), lastSeenAt: now, presentSince: now, connectWindowStart: now, connects: 0,
-                lastAcceptedAt: -Infinity, junkClosedAt: [], bans: 0, lastBanAt: -Infinity,
-                bannedUntil: 0, loggedBlockedShare: false, nextMixedLogAt: 0,
+                lastAcceptedAt: -Infinity, junkClosed: [], bans: 0, lastBanAt: -Infinity,
+                bannedUntil: 0, loggedBlockedShare: false, nextMixedLogAt: 0, nextHintAt: 0,
             };
             this.states.set(ip, state);
         }
@@ -221,24 +240,29 @@ export class IpGuard {
         }
     }
 
-    private junkClosed(ip: string, state: IState) {
+    private junkClosed(ip: string, state: IState, protocol: boolean) {
         const now = this.now();
         const { banConnections, banWindowMinutes, banMinutes } = this.options;
+        if (protocol && now >= state.nextHintAt) {
+            state.nextHintAt = now + HINT_INTERVAL;
+            console.warn(`Splash IP guard: ${ip} looks like a miner on the wrong port (wrong protocol for this port); `
+                + `refused for at most ${banMinutes[0]} min at a time while it keeps to a miner's pace`);
+        }
         if (banConnections <= 0 || state.bannedUntil > now) {
             return;
         }
         const since = now - banWindowMinutes * MINUTE;
-        state.junkClosedAt = state.junkClosedAt.filter(t => t > since);
-        state.junkClosedAt.push(now);
-        if (state.junkClosedAt.length < banConnections) {
+        state.junkClosed = state.junkClosed.filter(j => j.at > since);
+        state.junkClosed.push({ at: now, protocol });
+        if (state.junkClosed.length < banConnections) {
             return;
         }
         // Keep only what the decision needs, however fast junk arrives.
-        state.junkClosedAt = state.junkClosedAt.slice(-banConnections);
+        state.junkClosed = state.junkClosed.slice(-banConnections);
 
         if (state.lastAcceptedAt > since) {
             // Shared IP or a farm with some bad rigs: closing those rigs is enough.
-            state.junkClosedAt.shift();
+            state.junkClosed.shift();
             if (now >= state.nextMixedLogAt) {
                 state.nextMixedLogAt = now + MIXED_LOG_INTERVAL;
                 console.warn(`Splash IP guard: not banning ${ip}, it has junk connections but also valid shares`);
@@ -250,13 +274,24 @@ export class IpGuard {
             return; // Too soon to say there are no valid shares.
         }
 
-        state.bans = now - state.lastBanAt < REPEAT_WINDOW ? state.bans + 1 : 1;
-        const minutes = banMinutes[Math.min(state.bans, banMinutes.length) - 1];
-        state.lastBanAt = now;
+        const recent = state.junkClosed;
+        const pace = recent.length > 1 ? (recent[recent.length - 1].at - recent[0].at) / (recent.length - 1) : Infinity;
+        const wrongPort = recent.every(j => j.protocol) && pace >= MINER_PACE_MS;
+        let minutes: number;
+        if (wrongPort) {
+            // A miner on the wrong port: short, flat, and it doesn't count towards escalation.
+            minutes = banMinutes[0];
+        } else {
+            state.bans = now - state.lastBanAt < REPEAT_WINDOW ? state.bans + 1 : 1;
+            minutes = banMinutes[Math.min(state.bans, banMinutes.length) - 1];
+            state.lastBanAt = now;
+        }
         state.bannedUntil = now + minutes * MINUTE;
         state.loggedBlockedShare = false;
-        state.junkClosedAt = [];
-        const facts = `${ip} for ${minutes} min (ban ${state.bans}): ${banConnections} junk connections, no valid share in ${banWindowMinutes} min, ${state.sockets.size} open`;
+        state.junkClosed = [];
+        const facts = wrongPort
+            ? `${ip} for ${minutes} min (wrong protocol, a miner on the wrong port?): ${banConnections} wrong-protocol connections, no valid share in ${banWindowMinutes} min, ${state.sockets.size} open`
+            : `${ip} for ${minutes} min (ban ${state.bans}): ${banConnections} junk connections, no valid share in ${banWindowMinutes} min, ${state.sockets.size} open`;
         if (!this.enforce) {
             console.warn(`Splash IP guard: [log-only] would ban ${facts}`);
             return;

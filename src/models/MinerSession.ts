@@ -678,7 +678,7 @@ export abstract class MinerSession {
     /** Closes a connection that is junk and tells the IP guard. */
     protected closeAsJunk(reason: string) {
         this.setCloseReason(reason);
-        this.ipReporter?.junk();
+        this.ipReporter?.junk(reason.startsWith('wrong-protocol') ? 'protocol' : undefined);
         this.closeSocket();
     }
 

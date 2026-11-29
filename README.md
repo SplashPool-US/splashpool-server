@@ -109,7 +109,9 @@ Every setting is documented in [`.env.example`](.env.example). A few to know:
 - The API listens on **localhost** only (`API_HOST`). Put a reverse proxy in front
   of it if you want it public.
 - The per-IP guard starts in **log-only** mode (`SPLASH_IP_MODE=log`). Watch its
-  log lines before switching to `enforce`.
+  log lines before switching to `enforce`. It never limits this host or the LAN
+  (127/8, 10/8, 192.168/16), and a miner pointed at the wrong port (SV2 on the V1
+  port or the other way round) is refused for at most the first ban step.
 
 Docker and regtest/testnet setups from upstream still work: see
 [docs/PUBLIC-POOL-README.md](docs/PUBLIC-POOL-README.md) and `full-setup/`.
@@ -121,7 +123,7 @@ between their own Wi-Fi and LAN ports. If the pool runs on that LAN, every
 Wi-Fi miner then reaches it from the gateway's address, sharing one source
 port per pool port, so **only one of those miners can be connected to a given
 pool port at a time**. The others fail to connect, or drop to their fallback
-pool. The per-IP guard also sees them all as one address.
+pool. The per-IP guard sees them all as one address, but never bans a LAN address.
 
 To fix it, put the Wi-Fi miners on an access point plugged into the same switch
 as the pool, so each one connects from its own address. Wiring the miners to

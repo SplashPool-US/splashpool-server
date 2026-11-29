@@ -85,6 +85,11 @@ export function sv2UserAgent(vendor: string, hardwareVersion: string, firmware: 
     return `${base} (SV2)`;
 }
 
+/** The first bytes of a V1 (JSON lines) miner: '{' and only printable ASCII or whitespace. */
+export function looksLikeJsonLine(data: Buffer): boolean {
+    return data.length > 0 && data[0] === 0x7b && data.every(b => (b >= 0x20 && b <= 0x7e) || b === 0x09 || b === 0x0a || b === 0x0d);
+}
+
 /**
  * One Stratum V2 connection: the Noise handshake, SetupConnection, extension
  * negotiation, and mining channels (each a separate miner identity), up to
@@ -97,6 +102,7 @@ export class Sv2Connection {
     private nextChannelId = 1;
     private userAgent: string = null;
     private closed = false;
+    private sawData = false;
     private closeReason: string = null;
     private invalidSinceAccepted = 0;
     private pendingInputBytes = 0;
@@ -138,6 +144,16 @@ export class Sv2Connection {
 
     private onData(data: Buffer) {
         if (this.closed) return;
+        if (!this.sawData) {
+            this.sawData = true;
+            // A V1 miner on the SV2 port opens with a JSON line: say so, and let the IP guard go easy on it.
+            // An SV2 client's opening key is random bytes and starts with '{' 1 time in 256, so the whole
+            // first chunk must be printable text too (a 64-byte random key never is, in practice).
+            if (looksLikeJsonLine(data)) {
+                this.closeAsJunk('wrong-protocol-v1');
+                return;
+            }
+        }
         this.pendingInputBytes += data.length;
         if (this.pendingInputBytes > MAX_PENDING_INPUT_BYTES) {
             this.closeAsJunk('oversize');
@@ -453,7 +469,7 @@ export class Sv2Connection {
     }
 
     private closeAsJunk(reason: string) {
-        this.ipReporter?.junk();
+        this.ipReporter?.junk(reason.startsWith('wrong-protocol') ? 'protocol' : undefined);
         this.close(reason);
     }
 

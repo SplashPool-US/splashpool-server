@@ -4,8 +4,14 @@ import { StratumV1Client } from '../models/StratumV1Client';
 import { StratumV1Service } from './stratum-v1.service';
 
 jest.mock('../models/StratumV1Client', () => ({ StratumV1Client: jest.fn(() => ({ destroy: jest.fn() })) }));
+// Real sockets come from loopback, which production always exempts; most tests un-exempt it
+// (test-only switch) so the guard can be exercised. mockAlwaysExempt = true is production behaviour.
+let mockAlwaysExempt = false;
+jest.mock('../splash/ip-guard', () => {
+    const real = jest.requireActual('../splash/ip-guard');
+    return { ...real, IpGuard: class extends real.IpGuard { constructor(o: any) { super(o, Date.now, mockAlwaysExempt); } } };
+});
 
-// Real sockets. Loopback is normally exempt, so it's un-exempted here.
 describe('StratumV1Service IP guard', () => {
     let server: Server;
     let sockets: Socket[];
@@ -33,6 +39,7 @@ describe('StratumV1Service IP guard', () => {
 
     beforeEach(() => {
         sockets = [];
+        mockAlwaysExempt = false;
         (StratumV1Client as unknown as jest.Mock).mockClear();
         warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
         jest.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -44,7 +51,7 @@ describe('StratumV1Service IP guard', () => {
     });
 
     it('refuses over the limit before creating a client, and frees the place on close', async () => {
-        await start({ SPLASH_IP_EXEMPT_LAN: 'false', SPLASH_IP_MAX_CONNECTIONS: '2' });
+        await start({ SPLASH_IP_MAX_CONNECTIONS: '2' });
         const first = await dial();
         await dial();
         const third = await dial();
@@ -57,7 +64,7 @@ describe('StratumV1Service IP guard', () => {
     });
 
     it.each(['enforce', 'log'])('two junk connections in %s mode', async (mode) => {
-        await start({ SPLASH_IP_EXEMPT_LAN: 'false', SPLASH_IP_MODE: mode, SPLASH_IP_BAN_CONNECTIONS: '2', SPLASH_IP_BAN_GRACE_SECONDS: '0' });
+        await start({ SPLASH_IP_MODE: mode, SPLASH_IP_BAN_CONNECTIONS: '2', SPLASH_IP_BAN_GRACE_SECONDS: '0' });
         const a = await dial();
         const b = await dial();
         reporters().slice(0, 2).forEach(reporter => reporter.junk());
@@ -77,8 +84,9 @@ describe('StratumV1Service IP guard', () => {
         expect(StratumV1Client).toHaveBeenCalledTimes(1);
     });
 
-    it('does not limit this host by default', async () => {
-        await start({ SPLASH_IP_MAX_CONNECTIONS: '1' });
+    it('never limits this host (loopback is always exempt)', async () => {
+        mockAlwaysExempt = true;
+        await start({ SPLASH_IP_MAX_CONNECTIONS: '1', SPLASH_IP_EXEMPT_LAN: 'false' });
         await dial();
         expect((await dial()).state.closed).toBe(false);
     });

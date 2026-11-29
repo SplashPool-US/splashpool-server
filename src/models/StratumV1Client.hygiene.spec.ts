@@ -78,6 +78,56 @@ describe('StratumV1Client connection hygiene', () => {
         expect(client.connectionSummary(socket.remoteAddress, false)).toContain('invalid=1');
     });
 
+    describe('wrong protocol on the V1 port', () => {
+        // An SV2 miner opens with its 64-byte ElligatorSwift key: binary, no newline.
+        const sv2Hello = () => {
+            const b = Buffer.alloc(64);
+            for (let i = 0; i < 64; i++) b[i] = (i * 97 + 13) & 0xff;
+            return b;
+        };
+        const tlsHello = () => Buffer.from([0x16, 0x03, 0x01, 0x02, 0x00, 0x01, 0x00, 0x01, 0xfc, 0x03, 0x03, 0xaa, 0xbb]);
+
+        it.each([
+            ['an SV2 handshake', sv2Hello, 'wrong-protocol-sv2'],
+            ['a TLS hello (stratum+ssl)', tlsHello, 'wrong-protocol-tls'],
+        ])('closes %s as a protocol mismatch, reported as such', async (_what, hello, reason) => {
+            const client = makeClient();
+            socket.emit('data', hello());
+            await flush();
+            expect(socket.destroyed).toBe(true);
+            expect(reporter.junk).toHaveBeenCalledTimes(1);
+            expect(reporter.junk).toHaveBeenCalledWith('protocol');
+            expect(client.connectionSummary(socket.remoteAddress, false)).toContain(`reason=${reason}`);
+        });
+
+        it.each([
+            ['HTTP', 'GET / HTTP/1.1\r\nHost: x\r\n\r\n'],
+            ['plain text', 'hello there\n'],
+        ])('%s is still ordinary junk', async (_what, text) => {
+            const client = makeClient();
+            socket.emit('data', Buffer.from(text));
+            await flush();
+            expect(socket.destroyed).toBe(true);
+            expect(reporter.junk.mock.calls[0][0]).not.toBe('protocol');
+            expect(client.connectionSummary(socket.remoteAddress, false)).toContain('reason=bad-json');
+        });
+
+        it('only the first data is judged this way', async () => {
+            makeClient();
+            await send(JSON.stringify({ id: 1, method: 'mining.unknown', params: [] }));
+            socket.emit('data', sv2Hello());
+            await flush();
+            expect(reporter.junk.mock.calls.every(c => c[0] !== 'protocol')).toBe(true);
+        });
+
+        it('a miner\'s subscribe is not touched', async () => {
+            makeClient();
+            socket.emit('data', Buffer.from(JSON.stringify({ id: 1, method: 'mining.subscribe', params: ['bitaxe/BM1370/v2.11'] }) + '\n'));
+            await flush();
+            expect(reporter.junk).not.toHaveBeenCalled();
+        });
+    });
+
     it('closes an oversized line as junk (oversize)', async () => {
         const client = makeClient();
         socket.emit('data', Buffer.from('{"id":1,"method":"' + 'x'.repeat(20 * 1024)));
