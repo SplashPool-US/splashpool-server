@@ -95,3 +95,11 @@ false` so each miner is its own `address.worker`. It opens Extended channels.
 Set `supported_extensions = [0x0002]` (and `required_extensions = [0x0002]`)
 so the proxy sends each miner's worker name with its shares. An idle proxy
 with no miners may stay connected for `SV2_IDLE_AFTER_SETUP_SECONDS` (30 min).
+
+Use pool mode, not solo, in SV2 UI or any SRI Translator Proxy. In solo mode
+the translator checks that at least 90% of each job's coinbase pays the
+miner's own address (`verify_payout`, sv2-apps#589). A Splash coinbase pays
+the finder's 1.125 BTC Splash Bonus and splits the rest by work, so the
+translator would refuse Splash's jobs. Pool mode skips the check; the
+username is still `address.worker`. In a hand-written translator config, set
+`verify_payout = false`. Splash Proxy already does.
