@@ -8,7 +8,8 @@ For the full technical list of changes from upstream public-pool (required by th
 <!--
 Releasing (part of shipping, every release):
 1. Write user-facing entries under [Unreleased] (Added / Changed / Fixed / Security). Technical detail goes in
-   commit messages and CHANGES.md.
+   commit messages and CHANGES.md. This file is public: no internal paths or server details, and Security lists
+   only say "Security improvements." (no specifics).
 2. Rename [Unreleased] to "[X.Y.Z] - YYYY-MM-DD", add a 2–3 line summary, start a new empty [Unreleased],
    set "version" in package.json (npm version X.Y.Z --no-git-tag-version).
 3. Commit, then: git tag -a vX.Y.Z -m "Splash Pool X.Y.Z" && git push origin main vX.Y.Z
@@ -70,10 +71,7 @@ gets a 1.125 BTC Splash Bonus, and the rest is split by the last 72 hours of wor
 - Payout fixes for duplicate shares, payout addresses and the block finder.
 
 ### Security
-- Connections that flood bad shares or junk are closed, with a cap on connections per address.
-- Absurd share difficulties are capped before they reach a miner.
-- The pool's API is read-only and not exposed beyond the website.
-- Upstream's published test certificate and key were removed.
+- Security improvements.
 
 [Unreleased]: https://github.com/bryceeshelman-beep/splashpool-server/compare/v1.1.1...HEAD
 [1.1.1]: https://github.com/bryceeshelman-beep/splashpool-server/compare/v1.1.0...v1.1.1
