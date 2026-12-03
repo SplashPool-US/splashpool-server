@@ -73,7 +73,7 @@ gets a 1.125 BTC Splash Bonus, and the rest is split by the last 72 hours of wor
 ### Security
 - Security improvements.
 
-[Unreleased]: https://github.com/bryceeshelman-beep/splashpool-server/compare/v1.1.1...HEAD
-[1.1.1]: https://github.com/bryceeshelman-beep/splashpool-server/compare/v1.1.0...v1.1.1
-[1.1.0]: https://github.com/bryceeshelman-beep/splashpool-server/compare/v1.0.0...v1.1.0
-[1.0.0]: https://github.com/bryceeshelman-beep/splashpool-server/releases/tag/v1.0.0
+[Unreleased]: https://github.com/SplashPool-US/splashpool-server/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/SplashPool-US/splashpool-server/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/SplashPool-US/splashpool-server/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/SplashPool-US/splashpool-server/releases/tag/v1.0.0
