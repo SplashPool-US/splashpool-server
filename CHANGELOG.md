@@ -23,7 +23,12 @@ Releasing (part of shipping, every release):
   animation once. Pick Splash (the default), Rain, Confetti or Off in the footer, with a Preview for each size. It's
   bigger when a block was found solo by the address you're viewing on My stats. Your choice and the last block
   celebrated are saved in your browser only, and the first visit doesn't replay old blocks. If your device is set to
-  reduce motion, you get a "Block found!" banner instead.
+  reduce motion, you get only the caption instead.
+- Celebration polish on the website: a caption naming the block ("Block found! 925001 BTC · bitaxe", or a larger "You
+  found a block!" for your own solo block); heavier Rain with a soft lightning flicker (no hard white flashes, none if
+  your device is set to reduce motion); optional sound with a volume slider, off unless you turn it on; and a small
+  "New best share!" celebration on My stats when one of the address's workers beats its best share, which can be turned
+  off separately.
 
 ## [1.1.1] - 2026-11-29
 
