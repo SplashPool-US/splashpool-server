@@ -18,6 +18,13 @@ Releasing (part of shipping, every release):
 
 ## [Unreleased]
 
+### Added
+- Block celebration on the website: when the pool finds a new block, the Blocks and My stats pages play a short
+  animation once. Pick Splash (the default), Rain, Confetti or Off in the footer, with a Preview for each size. It's
+  bigger when a block was found solo by the address you're viewing on My stats. Your choice and the last block
+  celebrated are saved in your browser only, and the first visit doesn't replay old blocks. If your device is set to
+  reduce motion, you get a "Block found!" banner instead.
+
 ## [1.1.1] - 2026-11-29
 
 Steadier connections. A miner pointed at the wrong port is recognised and let back in within a minute once you fix
