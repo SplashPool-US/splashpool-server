@@ -36,6 +36,10 @@ Releasing (part of shipping, every release):
   up, its Setup opens the one you chose.
 - On the Splash Monitor page, the Windows button opens a small form: leave your email address to hear when the Windows
   agent is ready (you confirm it from the email we send). No account needed.
+- Block alerts on the home page and the Blocks page: get told when Splash Pool finds a block, as a notification on this
+  device, an email, or both. Mining still needs no account, and these alerts are optional. Notifications are asked for
+  only when you press "Notify this device", can send one test, and can be turned off from the same box. Emails are
+  confirmed from the first message we send, and every one has a link to stop them. On iPhone and iPad, email only.
 
 ## [1.1.1] - 2026-11-29
 
