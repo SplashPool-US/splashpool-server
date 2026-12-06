@@ -32,6 +32,8 @@ Releasing (part of shipping, every release):
 - A new top for the Splash Monitor page: one button for each place the agent runs (Umbrel, StartOS and Linux), and a
   "Notify me" email for Windows. Click the word "celebration" to see all three block celebrations in a row: Splash,
   Confetti and Rain.
+- The Umbrel, StartOS and Linux buttons on the Splash Monitor page carry your pick into Splash Monitor: after you sign
+  up, its Setup opens the one you chose.
 
 ## [1.1.1] - 2026-11-29
 
