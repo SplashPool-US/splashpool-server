@@ -29,6 +29,9 @@ Releasing (part of shipping, every release):
   your device is set to reduce motion); optional sound with a volume slider, off unless you turn it on; and a small
   "New best share!" celebration on My stats when one of the address's workers beats its best share, which can be turned
   off separately.
+- A new top for the Splash Monitor page: one button for each place the agent runs (Umbrel, StartOS and Linux), and a
+  "Notify me" email for Windows. Click the word "celebration" to see all three block celebrations in a row: Splash,
+  Confetti and Rain.
 
 ## [1.1.1] - 2026-11-29
 
