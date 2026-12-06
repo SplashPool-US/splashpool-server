@@ -34,6 +34,8 @@ Releasing (part of shipping, every release):
   Confetti and Rain.
 - The Umbrel, StartOS and Linux buttons on the Splash Monitor page carry your pick into Splash Monitor: after you sign
   up, its Setup opens the one you chose.
+- On the Splash Monitor page, the Windows button opens a small form: leave your email address to hear when the Windows
+  agent is ready (you confirm it from the email we send). No account needed.
 
 ## [1.1.1] - 2026-11-29
 
