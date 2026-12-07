@@ -40,6 +40,8 @@ Releasing (part of shipping, every release):
   device, an email, or both. Mining still needs no account, and these alerts are optional. Notifications are asked for
   only when you press "Notify this device", can send one test, and can be turned off from the same box. Emails are
   confirmed from the first message we send, and every one has a link to stop them. On iPhone and iPad, email only.
+- The Splash Monitor page now says that alerts can also come as notifications in Chrome on your computer or Android
+  phone, turned on for each device from the dashboard, as well as by email.
 
 ## [1.1.1] - 2026-11-29
 
