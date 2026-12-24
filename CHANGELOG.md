@@ -19,6 +19,8 @@ Releasing (part of shipping, every release):
 ## [Unreleased]
 
 ### Added
+- Holiday snow on the website from December 1 to January 31. The snowflake button in the top bar turns it off in that
+  browser, and there is none if your device is set to reduce motion.
 - Block celebration on the website: when the pool finds a new block, the Blocks and My stats pages play a short
   animation once. Pick Splash (the default), Rain, Confetti or Off in the footer, with a Preview for each size. It's
   bigger when a block was found solo by the address you're viewing on My stats. Your choice and the last block
