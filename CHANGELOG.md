@@ -28,7 +28,7 @@ Releasing (part of shipping, every release):
   reduce motion, you get only the caption instead.
 - Celebration polish on the website: a caption naming the block ("Block found! 925001 BTC · bitaxe", or a larger "You
   found a block!" for your own solo block); heavier Rain with a soft lightning flicker (no hard white flashes, none if
-  your device is set to reduce motion); optional sound with a volume slider, off unless you turn it on; and a small
+  your device is set to reduce motion); sound with a volume slider, on unless you turn it off; and a small
   "New best share!" celebration on My stats when one of the address's workers beats its best share, which can be turned
   off separately.
 - A new top for the Splash Monitor page: one button for each place the agent runs (Umbrel, StartOS and Linux), and a
